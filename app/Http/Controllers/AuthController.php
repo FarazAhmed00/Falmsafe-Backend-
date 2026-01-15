@@ -21,7 +21,7 @@ class AuthController extends Controller
                 'email' => 'required|email|unique:users',
                 'password' => 'required|min:3',
                 'role' => 'required|in:doctor,patient',
-                'specialization' => 'required_if:role,doctor|string|max:255',
+                'specialization' => Rule::requiredIf($request->role === 'doctor'),
                 'terms' => 'required|accepted'
             ]);
 

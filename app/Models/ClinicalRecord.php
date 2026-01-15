@@ -11,18 +11,27 @@ class ClinicalRecord extends Model
 
     protected $fillable = [
         'appointment_id',
-        'diagnosis',
-        'prescription',
-        'notes',
-        'files'
+        'files',
     ];
 
     protected $casts = [
-        'files' => 'array'
+        'files' => 'array',
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
     ];
 
     public function appointment()
     {
         return $this->belongsTo(Appointment::class);
+    }
+
+    public function patient()
+    {
+        return $this->belongsTo(User::class, 'patient_id');
+    }
+
+    public function doctor()
+    {
+        return $this->belongsTo(User::class, 'doctor_id');
     }
 }

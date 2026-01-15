@@ -54,6 +54,7 @@ class UserController extends Controller
     public function getDoctor($id)
     {
         try {
+
             $doctor = User::where('role', 'doctor')
                          ->select('id', 'first_name', 'last_name', 'email', 'specialization', 'bio', 'photo')
                          ->find($id);

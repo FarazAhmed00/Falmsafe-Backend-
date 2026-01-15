@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\Log;
 
 class ProfileController extends Controller
 {
@@ -23,22 +24,20 @@ class ProfileController extends Controller
                 ], 401);
             }
 
-            //  Convert stored path to full URL before returning
             $userData = $user->only([
                 'id', 'first_name', 'last_name', 'email', 'role',
-                'address', 'dob', 'gender', 'bio', 'photo', 'specialization'
+                'dob', 'gender', 'bio', 'photo', 'specialization'
             ]);
 
-            // Ensure photo is a full URL
-            if ($userData['photo'] && !str_starts_with($userData['photo'], 'http')) {
-                $userData['photo'] = url($userData['photo']);
-            }
+            Log::info('Profile fetched:', ['user_id' => $user->id, 'photo' => $userData['photo']]);
 
             return response()->json([
                 'success' => true,
                 'data' => $userData,
             ]);
         } catch (\Exception $e) {
+            Log::error('Profile fetch error:', ['error' => $e->getMessage()]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to fetch profile',
@@ -60,15 +59,13 @@ class ProfileController extends Controller
                 ], 401);
             }
 
-            // Log incoming request for debugging
-            \Log::info('Profile update request:', [
+            Log::info('Profile update started:', [
                 'user_id' => $user->id,
-                'request_data' => $request->except(['password', 'photo']),
-                'has_photo' => $request->hasFile('photo')
+                'has_photo' => $request->hasFile('photo'),
+                'fields' => $request->except(['password', 'photo'])
             ]);
 
-
-            // Validate incoming fields
+            // Validate
             $validator = Validator::make($request->all(), [
                 'first_name' => 'sometimes|required|string|max:255',
                 'last_name' => 'sometimes|required|string|max:255',
@@ -77,11 +74,11 @@ class ProfileController extends Controller
                 'dob' => 'sometimes|nullable|date|before:today',
                 'gender' => 'sometimes|nullable|string|in:male,female,other',
                 'password' => 'sometimes|nullable|string|min:3',
-                'photo' => 'sometimes|nullable|image|mimes:jpeg,jpg,png|max:5120', // Max 5MB
+                'photo' => 'sometimes|nullable|image|mimes:jpeg,jpg,png|max:5120',
             ]);
 
             if ($validator->fails()) {
-                \Log::error('Validation failed:', $validator->errors()->toArray());
+                Log::error('Validation failed:', $validator->errors()->toArray());
                 return response()->json([
                     'success' => false,
                     'message' => 'Validation failed',
@@ -89,37 +86,28 @@ class ProfileController extends Controller
                 ], 422);
             }
 
-            $data = $validator->validated();
-
-            // Update only provided fields
-            $fieldsToUpdate = ['first_name', 'last_name', 'bio', 'specialization', 'dob', 'gender', 'address'];
-
+            // Update fields
+            $fieldsToUpdate = ['first_name', 'last_name', 'bio', 'specialization', 'dob', 'gender'];
             foreach ($fieldsToUpdate as $field) {
-                if (array_key_exists($field, $data)) {
-                    $user->$field = $data[$field];
+                if ($request->has($field)) {
+                    $user->$field = $request->$field;
                 }
             }
 
-            // Handle password update separately if provided and not empty
-            if (!empty($data['password'])) {
-                $user->password = Hash::make($data['password']);
+            // Password
+            if ($request->filled('password')) {
+                $user->password = Hash::make($request->password);
             }
 
-            // Handle photo upload separately if provided
             if ($request->hasFile('photo')) {
-                \Log::info('Processing photo upload');
+                Log::info('Processing photo upload');
 
-                // Delete old photo if exists and is not an external URL
-                if ($user->photo &&
-                    !str_contains($user->photo, 'dicebear.com') &&
-                    !str_contains($user->photo, 'http')) {
-
-                    // Extract the path after /storage/
-                    $oldPath = str_replace('/storage/', '', parse_url($user->photo, PHP_URL_PATH));
-
+                // Delete old photo
+                if ($user->photo && !str_contains($user->photo, 'dicebear')) {
+                    $oldPath = str_replace('/storage/', '', $user->photo);
                     if (Storage::disk('public')->exists($oldPath)) {
                         Storage::disk('public')->delete($oldPath);
-                        \Log::info('Old photo deleted: ' . $oldPath);
+                        Log::info('Old photo deleted: ' . $oldPath);
                     }
                 }
 
@@ -127,36 +115,23 @@ class ProfileController extends Controller
                 $path = $request->file('photo')->store('profile_photos', 'public');
                 $user->photo = '/storage/' . $path;
 
-                \Log::info('New photo stored:', ['path' => $user->photo]);
+                Log::info('New photo stored:', ['path' => $user->photo]);
             }
 
-            // Save the user
-            $saved = $user->save();
-            \Log::info('User save result:', ['saved' => $saved]);
-
-            if (!$saved) {
-                throw new \Exception('Failed to save user data');
-            }
-
-            $user->refresh();
-
-            $userData = $user->only([
-                'id', 'first_name', 'last_name', 'email', 'role',
-                'address', 'dob', 'gender', 'bio', 'photo', 'specialization'
-            ]);
-
-            if ($userData['photo'] && !str_starts_with($userData['photo'], 'http')) {
-                $userData['photo'] = url($userData['photo']);
-            }
+            $user->save();
+            Log::info('Profile updated successfully:', ['user_id' => $user->id]);
 
             return response()->json([
                 'success' => true,
                 'message' => 'Profile updated successfully',
-                'data' => $userData,
+                'data' => $user->only([
+                    'id', 'first_name', 'last_name', 'email', 'role',
+                    'dob', 'gender', 'bio', 'photo', 'specialization'
+                ]),
             ]);
 
         } catch (\Exception $e) {
-            \Log::error('Profile update error:', [
+            Log::error('Profile update error:', [
                 'message' => $e->getMessage(),
                 'trace' => $e->getTraceAsString()
             ]);
@@ -167,10 +142,5 @@ class ProfileController extends Controller
                 'error' => $e->getMessage()
             ], 500);
         }
-    }
-
-    public function show(Request $request)
-    {
-        return $this->getProfile($request);
     }
 }
